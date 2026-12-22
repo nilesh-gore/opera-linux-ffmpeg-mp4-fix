@@ -77,14 +77,99 @@ detect_chromium() {
         | sed -n '1s|^Chrome/||p'
 }
 
-# Show what the script is doing. Uses stderr so it is never captured as output.
-step() {
-    echo "-> $*" >&2
+# Use colours and a live display only in a terminal
+FANCY=false
+GREEN="" RED="" CYAN="" BOLD="" DIM="" RESET=""
+if [[ -t 1 && -t 2 && "${TERM:-dumb}" != "dumb" ]]; then
+    FANCY=true
+    if [[ -z "${NO_COLOR:-}" ]]; then
+        GREEN=$'\e[32m' RED=$'\e[31m' CYAN=$'\e[36m'
+        BOLD=$'\e[1m' DIM=$'\e[2m' RESET=$'\e[0m'
+    fi
+fi
+
+if [[ "$(locale charmap 2>/dev/null)" == "UTF-8" ]]; then
+    TICK="✔" CROSS="✖" BAR_FULL="█" BAR_EMPTY="░"
+    SPINNER=("⠋" "⠙" "⠹" "⠸" "⠼" "⠴" "⠦" "⠧" "⠇" "⠏")
+else
+    TICK="+" CROSS="x" BAR_FULL="#" BAR_EMPTY="-"
+    SPINNER=("|" "/" "-" "\\")
+fi
+
+ok()    { echo "  ${GREEN}${TICK}${RESET} $*"; }
+error() { echo "  ${RED}${CROSS} ERROR:${RESET} $*"; }
+note()  { echo "    $*"; }
+
+# Redraw the current line: draw_step <icon> <label> <percent, or -1 for no bar>
+draw_step() {
+    local width=24 filled i bar="" rest=""
+    if [[ $3 -lt 0 ]]; then
+        printf '\r\e[K  %s %s' "$1" "$2" >&2
+        return
+    fi
+    filled=$(($3 * width / 100))
+    for ((i = 0; i < width; i++)); do
+        if ((i < filled)); then bar+="$BAR_FULL"; else rest+="$BAR_EMPTY"; fi
+    done
+    printf '\r\e[K  %s %-28s %s%s%s%s%s %3d%%' "$1" "$2" \
+        "$CYAN" "$bar" "$RESET$DIM" "$rest" "$RESET" "$3" >&2
+}
+
+# Run a command while showing its progress: run_step <label> <command...>
+# Shows a bar when the command prints percentages, otherwise a spinner.
+run_step() {
+    local label="$1" part="" output="" percent=-1 frame=0 status=0 fd pid
+    shift
+
+    if ! $FANCY; then
+        echo "  -> $label" >&2
+        "$@"
+        return
+    fi
+
+    exec {fd}< <("$@" 2>&1)
+    pid=$!
+    while true; do
+        draw_step "${CYAN}${SPINNER[frame++ % ${#SPINNER[@]}]}${RESET}" "$label" "$percent"
+        status=0
+        IFS= read -r -t 0.1 -u "$fd" part || status=$?
+        output+="$part"
+        if [[ "$part" =~ ([0-9]+)% ]] && ((10#${BASH_REMATCH[1]} > percent)); then
+            percent=$((10#${BASH_REMATCH[1]}))
+        fi
+        if [[ $status -eq 0 ]]; then
+            output+=$'\n'
+        elif [[ $status -le 128 ]]; then
+            break
+        fi
+    done
+    exec {fd}<&-
+
+    status=0
+    wait "$pid" || status=$?
+    if [[ $status -eq 0 ]]; then
+        draw_step "${GREEN}${TICK}${RESET}" "$label" "$percent"
+        echo >&2
+    else
+        draw_step "${RED}${CROSS}${RESET}" "$label" "$percent"
+        echo >&2
+        grep -v '%' <<<"$output" | sed '/^ *$/d; s/^/    /' >&2 || true
+    fi
+    return "$status"
 }
 
 # Move on quickly when a download server does not respond, instead of hanging
 get() {
     wget -q --connect-timeout=5 --read-timeout=30 --tries=3 "$@"
+}
+
+# Download a file and print percentages for run_step to draw
+get_file() {
+    if $FANCY; then
+        get --show-progress --progress=dot "$1" -O "$2"
+    else
+        get "$1" -O "$2"
+    fi
 }
 
 download_url() {
@@ -95,9 +180,8 @@ download_url() {
 find_build() {
     local version
     if [[ ! -s "$TMP_DIR/versions.json" ]]; then
-        step "Downloading the version list..."
-        get --show-progress "$NWJS_VERSIONS_URL" \
-            -O "$TMP_DIR/versions.json" || return 1
+        run_step "Downloading version list" \
+            get_file "$NWJS_VERSIONS_URL" "$TMP_DIR/versions.json" || return 1
     fi
 
     # Not every NW.js version has a prebuilt FFmpeg, so use the newest that does
@@ -105,8 +189,7 @@ find_build() {
         $2 == "version"  { version = $4; sub(/^v/, "", version) }
         $2 == "chromium" { split($4, c, "."); if (c[1] == major) print version }
     ' "$TMP_DIR/versions.json"); do
-        step "Checking for FFmpeg $version..."
-        if get --spider "$(download_url "$version")"; then
+        if run_step "Looking for FFmpeg $version" get --spider "$(download_url "$version")"; then
             echo "$version"
             return 0
         fi
@@ -118,10 +201,10 @@ fetch_build() {
     local dir="$TMP_DIR/$1"
     [[ -f "$dir/libffmpeg.so" ]] && return 0
     mkdir -p "$dir"
-    step "Downloading FFmpeg $1..."
-    get --show-progress "$(download_url "$1")" -O "$dir/ffmpeg.zip" || return 1
-    step "Extracting libffmpeg.so..."
-    unzip -q -o "$dir/ffmpeg.zip" libffmpeg.so -d "$dir"
+    run_step "Downloading FFmpeg $1" \
+        get_file "$(download_url "$1")" "$dir/ffmpeg.zip" || return 1
+    run_step "Extracting libffmpeg.so" \
+        unzip -q -o "$dir/ffmpeg.zip" libffmpeg.so -d "$dir"
 }
 
 # Use sudo only when the folder needs it
@@ -136,100 +219,102 @@ fix_opera() {
     local target="$dir/lib_extra/libffmpeg.so"
 
     echo
-    echo "== $dir"
+    echo "${BOLD}$dir${RESET}"
 
     if ! binary="$(opera_binary "$dir")"; then
-        echo "ERROR: No Opera program was found in this folder."
+        error "No Opera program was found in this folder."
         return 1
     fi
 
-    step "Detecting the Chromium version..."
     chromium="$(detect_chromium "$binary" || true)"
-    echo "Chromium: ${chromium:-unknown}"
+    [[ -n "$chromium" ]] && ok "Detected Chromium $chromium"
 
     version="$FFMPEG_VERSION"
     if [[ -z "$version" ]]; then
         if [[ -z "$chromium" ]]; then
-            echo "ERROR: Could not detect the Chromium version."
-            echo "Set FFMPEG_VERSION to choose a build yourself."
+            error "Could not detect the Chromium version."
+            note "Set FFMPEG_VERSION to choose a build yourself."
             return 1
         fi
         if ! version="$(find_build "${chromium%%.*}")"; then
-            echo "ERROR: Could not download $NWJS_VERSIONS_URL"
+            error "Could not download $NWJS_VERSIONS_URL"
             return 1
         fi
         if [[ -z "$version" ]]; then
-            echo "ERROR: No FFmpeg build is available for Chromium ${chromium%%.*}."
-            echo "It may not be published yet. This Opera was not changed."
+            error "No FFmpeg build is available for Chromium ${chromium%%.*}."
+            note "It may not be published yet. This Opera was not changed."
             nearby="$(find_build "$((${chromium%%.*} - 1))" || true)"
             if [[ -n "$nearby" ]]; then
-                echo "The build for the previous Chromium version may work. To try it:"
-                echo "  OPERA_DIR=\"$dir\" FFMPEG_VERSION=$nearby bash \"$0\""
+                note "The build for the previous Chromium version may work. To try it:"
+                note "  OPERA_DIR=\"$dir\" FFMPEG_VERSION=$nearby bash \"$0\""
             fi
             return 1
         fi
     fi
-    echo "FFmpeg:   $version"
 
     if ! fetch_build "$version"; then
-        echo "ERROR: Could not download FFmpeg $version."
+        error "Could not download FFmpeg $version."
         return 1
     fi
     library="$TMP_DIR/$version/libffmpeg.so"
 
-    step "Comparing with the installed FFmpeg..."
     if cmp -s "$library" "$target"; then
-        echo "OK: This FFmpeg is already installed."
+        ok "${GREEN}UP TO DATE:${RESET} FFmpeg $version is already installed"
         return 0
     fi
 
     if $CHECK_ONLY; then
-        echo "NEEDS FIX: Run this script without --check."
+        echo "  ${RED}${CROSS} NEEDS FIX:${RESET} Run this script without --check."
         return 1
     fi
 
     missing="$(ldd "$library" 2>/dev/null | grep 'not found' || true)"
     if [[ -n "$missing" ]]; then
-        echo "ERROR: This FFmpeg needs libraries that are not installed:"
-        echo "$missing"
+        error "This FFmpeg needs libraries that are not installed:"
+        note "$missing"
         return 1
     fi
 
     if pgrep -f "^$binary( |\$)" >/dev/null 2>&1; then
-        echo "ERROR: This Opera is running. Close it completely and try again."
+        error "This Opera is running. Close it completely and try again."
         return 1
     fi
 
-    step "Installing (your sudo password may be needed)..."
-    if ! run_with_access_to "$dir" install -D -m 755 "$library" "$target" \
-        || ! cmp -s "$library" "$target"; then
-        echo "ERROR: Installation failed."
+    # Ask for the password first, so the prompt does not mix with the progress
+    if [[ ! -w "$dir" ]] && ! sudo -v; then
+        error "Administrator access is needed to install FFmpeg."
         return 1
     fi
-    echo "FIXED: Installed $target"
+
+    if ! run_step "Installing libffmpeg.so" \
+        run_with_access_to "$dir" install -D -m 755 "$library" "$target" \
+        || ! cmp -s "$library" "$target"; then
+        error "Installation failed."
+        return 1
+    fi
+    ok "${GREEN}FIXED:${RESET} Installed FFmpeg $version"
+    note "$target"
 }
 
-echo "=========================================="
-echo " Opera Linux Video Codec Fix"
-echo "=========================================="
+echo
+echo "${BOLD}Opera Linux Video Codec Fix${RESET}"
 
 if [[ "$(uname -m)" != "x86_64" ]]; then
-    echo "ERROR: This script requires x86_64 Linux."
+    error "This script requires x86_64 Linux."
     exit 1
 fi
 
 for tool in wget unzip; do
     if ! command -v "$tool" >/dev/null; then
-        echo "ERROR: Please install '$tool' and run this script again."
+        error "Please install '$tool' and run this script again."
         exit 1
     fi
 done
 
-step "Looking for Opera..."
 mapfile -t OPERAS < <(find_operas)
 
 if [[ ${#OPERAS[@]} -eq 0 ]]; then
-    echo "ERROR: No Opera installed from a .deb or .rpm package was found."
+    error "No Opera installed from a .deb or .rpm package was found."
     echo "Snap and Flatpak versions are read-only and can't be fixed this way."
     echo "If Opera is somewhere else, set OPERA_DIR to its folder."
     exit 1
