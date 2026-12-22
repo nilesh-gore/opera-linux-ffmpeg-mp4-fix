@@ -1,12 +1,40 @@
+<div align="center">
+
 # Opera Linux FFmpeg MP4 Fix
 
-Fix **H.264/MP4 videos not playing in Opera on Linux**. Works with Opera Stable, Beta, Developer and GX.
+**Fix H.264/MP4 videos not playing in Opera on Linux**
 
-The script installs the `libffmpeg.so` build that matches your Opera version.
+Works with Opera Stable, Beta, Developer and GX
 
-## Quick start
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+![Platform: Linux x86_64](https://img.shields.io/badge/Platform-Linux%20x86__64-blue.svg)
+![Shell: Bash](https://img.shields.io/badge/Shell-Bash-4EAA25.svg)
+![Opera: Stable, Beta, Developer, GX](https://img.shields.io/badge/Opera-Stable%20%7C%20Beta%20%7C%20Developer%20%7C%20GX-FF1B2D.svg)
 
-Close Opera, then run:
+[Quick start](#-quick-start) •
+[Symptoms](#-do-you-have-this-issue) •
+[How it works](#-how-it-works) •
+[Options](#-options) •
+[Troubleshooting](#-troubleshooting) •
+[Compatibility](#-compatibility)
+
+</div>
+
+---
+
+Opera's Linux packages can't play H.264 video or AAC audio by themselves. This script finds your Opera, picks the `libffmpeg.so` build that matches its version, and installs it.
+
+| | Before | After |
+| --- | :---: | :---: |
+| H.264 video | ❌ | ✅ |
+| AAC audio | ❌ | ✅ |
+| MP4 playback | ❌ | ✅ |
+
+## 🚀 Quick start
+
+**1.** Close Opera completely.
+
+**2.** Download and run the script:
 
 ```bash
 git clone https://github.com/nilesh-gore/opera-linux-ffmpeg-mp4-fix.git
@@ -14,7 +42,9 @@ cd opera-linux-ffmpeg-mp4-fix
 bash fix-opera-ffmpeg-mp4.sh
 ```
 
-Enter your `sudo` password if asked. When it finishes, open Opera and try the video again.
+**3.** Enter your `sudo` password if asked, then open Opera and try the video again.
+
+You should see something like this:
 
 ```text
 Opera Linux Video Codec Fix
@@ -32,7 +62,7 @@ Opera Linux Video Codec Fix
 > [!IMPORTANT]
 > An Opera update can break this fix. If MP4 videos stop playing after an update, close Opera and run the script again.
 
-## Do you have this issue?
+## 🔍 Do you have this issue?
 
 This fix is for you if Opera on Linux has any of these problems:
 
@@ -41,7 +71,7 @@ This fix is for you if Opera on Linux has any of these problems:
 * H.264 video or AAC audio is reported as unsupported
 * Videos stopped playing after an Opera update
 
-You may also see errors such as:
+You may also see one of these errors:
 
 ```text
 FFmpegDemuxer: no supported streams
@@ -52,7 +82,7 @@ DECODER_ERROR_NOT_SUPPORTED
 MEDIA_ERR_SRC_NOT_SUPPORTED
 ```
 
-To check without changing anything, run:
+**Not sure?** Check without changing anything:
 
 ```bash
 bash fix-opera-ffmpeg-mp4.sh --check
@@ -60,7 +90,7 @@ bash fix-opera-ffmpeg-mp4.sh --check
 
 It reports `UP TO DATE` or `NEEDS FIX` for each Opera it finds.
 
-## Requirements
+## 📋 Requirements
 
 * Linux x86_64
 * Opera Stable, Beta, Developer or GX, installed from a `.deb` or `.rpm` package
@@ -68,7 +98,7 @@ It reports `UP TO DATE` or `NEEDS FIX` for each Opera it finds.
 
 The Snap and Flatpak versions of Opera are read-only, so this script can't fix them.
 
-## How it works
+## 💡 How it works
 
 The `libffmpeg.so` included with Opera's Linux packages can't decode H.264 or AAC. Opera also looks for this library in its `lib_extra` folder, so a more complete build can be added there. That build must match the Chromium version inside Opera.
 
@@ -81,7 +111,7 @@ For each Opera it finds, the script:
 
 Opera's own files are not changed. If no matching build is available, nothing is installed.
 
-## Options
+## 🔧 Options
 
 | Option                   | What it does                                                  |
 | ------------------------ | ------------------------------------------------------------- |
@@ -98,9 +128,12 @@ OPERA_DIR=/usr/lib/x86_64-linux-gnu/opera-beta bash fix-opera-ffmpeg-mp4.sh
 
 `FFMPEG_VERSION` applies to every Opera the script finds. Add `OPERA_DIR` to change only one.
 
-## Troubleshooting
+## 🩺 Troubleshooting
 
-### "This Opera is running"
+Click a problem to see how to solve it.
+
+<details>
+<summary><b>This Opera is running</b></summary>
 
 Close every Opera window and run the script again. If Opera is still running in the background, find it with:
 
@@ -108,23 +141,34 @@ Close every Opera window and run the script again. If Opera is still running in 
 pgrep -a opera
 ```
 
-### "No Opera installed from a .deb or .rpm package was found"
+</details>
+
+<details>
+<summary><b>No Opera installed from a .deb or .rpm package was found</b></summary>
 
 The script looks in `/usr/lib/x86_64-linux-gnu`, `/usr/lib64`, `/usr/lib` and `/opt`. If your Opera is somewhere else, set `OPERA_DIR` to its folder.
 
-### "No FFmpeg build is available"
+</details>
+
+<details>
+<summary><b>No FFmpeg build is available</b></summary>
 
 A build for your Chromium version may not be published yet. This is most likely with Opera Developer, which uses very new Chromium versions.
 
 The script prints a command that tries the build for the previous Chromium version. It may work, but isn't guaranteed to. Otherwise, try again later.
 
-### Videos still don't play
+</details>
+
+<details>
+<summary><b>Videos still don't play</b></summary>
 
 1. Close Opera completely and open it again.
 2. Run the script with `--check` and make sure it says `UP TO DATE`.
 3. If it does, [open an issue](https://github.com/nilesh-gore/opera-linux-ffmpeg-mp4-fix/issues) with the `--check` output, your Linux version and the error you see.
 
-## Uninstall
+</details>
+
+## 🧹 Uninstall
 
 Close Opera, then remove the added library:
 
@@ -134,7 +178,7 @@ sudo rm -f /usr/lib/x86_64-linux-gnu/opera-stable/lib_extra/libffmpeg.so
 
 For other editions, replace `opera-stable` with `opera-beta`, `opera-developer` or `opera-gx-stable`. Opera then goes back to its own library.
 
-## Compatibility
+## ✅ Compatibility
 
 Tested on Ubuntu Linux x86_64:
 
@@ -155,11 +199,17 @@ The `.rpm` locations have not been tested.
 
 Other versions should work if a matching FFmpeg build exists.
 
-## Disclaimer
+## 🤝 Contributing
+
+Did it work on your system? [Open an issue](https://github.com/nilesh-gore/opera-linux-ffmpeg-mp4-fix/issues) with your Linux version and the `--check` output, so it can be added to the table. Reports from Fedora, openSUSE and other `.rpm` systems are especially useful.
+
+Bug reports and pull requests are welcome too.
+
+## 📢 Disclaimer
 
 This is a community workaround and is not affiliated with Opera. The `libffmpeg.so` binary comes from the [NW.js FFmpeg prebuilt project](https://github.com/nwjs-ffmpeg-prebuilt/nwjs-ffmpeg-prebuilt).
 
-## License
+## 📄 License
 
 The script and documentation in this repository are released under the [MIT License](LICENSE).
 
