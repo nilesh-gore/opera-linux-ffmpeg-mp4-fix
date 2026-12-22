@@ -77,6 +77,16 @@ detect_chromium() {
         | sed -n '1s|^Chrome/||p'
 }
 
+# Show what the script is doing. Uses stderr so it is never captured as output.
+step() {
+    echo "-> $*" >&2
+}
+
+# Move on quickly when a download server does not respond, instead of hanging
+get() {
+    wget -q --connect-timeout=5 --read-timeout=30 --tries=3 "$@"
+}
+
 download_url() {
     echo "${RELEASES_URL}/$1/$1-linux-x64.zip"
 }
@@ -85,7 +95,8 @@ download_url() {
 find_build() {
     local version
     if [[ ! -s "$TMP_DIR/versions.json" ]]; then
-        wget -q --timeout=30 --tries=3 "$NWJS_VERSIONS_URL" \
+        step "Downloading the version list..."
+        get --show-progress "$NWJS_VERSIONS_URL" \
             -O "$TMP_DIR/versions.json" || return 1
     fi
 
@@ -94,7 +105,8 @@ find_build() {
         $2 == "version"  { version = $4; sub(/^v/, "", version) }
         $2 == "chromium" { split($4, c, "."); if (c[1] == major) print version }
     ' "$TMP_DIR/versions.json"); do
-        if wget -q --spider --timeout=30 --tries=3 "$(download_url "$version")"; then
+        step "Checking for FFmpeg $version..."
+        if get --spider "$(download_url "$version")"; then
             echo "$version"
             return 0
         fi
@@ -106,8 +118,10 @@ fetch_build() {
     local dir="$TMP_DIR/$1"
     [[ -f "$dir/libffmpeg.so" ]] && return 0
     mkdir -p "$dir"
-    wget -q --timeout=30 --tries=3 "$(download_url "$1")" -O "$dir/ffmpeg.zip" \
-        && unzip -q -o "$dir/ffmpeg.zip" libffmpeg.so -d "$dir"
+    step "Downloading FFmpeg $1..."
+    get --show-progress "$(download_url "$1")" -O "$dir/ffmpeg.zip" || return 1
+    step "Extracting libffmpeg.so..."
+    unzip -q -o "$dir/ffmpeg.zip" libffmpeg.so -d "$dir"
 }
 
 # Use sudo only when the folder needs it
@@ -129,6 +143,7 @@ fix_opera() {
         return 1
     fi
 
+    step "Detecting the Chromium version..."
     chromium="$(detect_chromium "$binary" || true)"
     echo "Chromium: ${chromium:-unknown}"
 
@@ -162,6 +177,7 @@ fix_opera() {
     fi
     library="$TMP_DIR/$version/libffmpeg.so"
 
+    step "Comparing with the installed FFmpeg..."
     if cmp -s "$library" "$target"; then
         echo "OK: This FFmpeg is already installed."
         return 0
@@ -184,6 +200,7 @@ fix_opera() {
         return 1
     fi
 
+    step "Installing (your sudo password may be needed)..."
     if ! run_with_access_to "$dir" install -D -m 755 "$library" "$target" \
         || ! cmp -s "$library" "$target"; then
         echo "ERROR: Installation failed."
@@ -208,6 +225,7 @@ for tool in wget unzip; do
     fi
 done
 
+step "Looking for Opera..."
 mapfile -t OPERAS < <(find_operas)
 
 if [[ ${#OPERAS[@]} -eq 0 ]]; then
