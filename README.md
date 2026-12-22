@@ -286,7 +286,9 @@ Use a compatible FFmpeg build for your Opera/Chromium version.
 
 ## License
 
-This repository contains the installation script and documentation. The downloaded `libffmpeg.so` remains subject to the licensing terms of its respective project.
+The script and documentation in this repository are released under the [MIT License](LICENSE).
+
+The downloaded `libffmpeg.so` is not part of this repository and remains subject to the licensing terms of its respective project.
 
 ---
 
