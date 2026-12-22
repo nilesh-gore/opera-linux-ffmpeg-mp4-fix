@@ -45,7 +45,13 @@ bash fix-opera-ffmpeg-mp4.sh
 
 **3.** Enter your `sudo` password if asked, then open Opera and try the video again.
 
-You should see something like this:
+**4.** Optional, on Debian and Ubuntu: keep it working after Opera updates.
+
+```bash
+bash fix-opera-ffmpeg-mp4.sh --auto-on
+```
+
+After step 2, you should see something like this:
 
 ```text
 Opera Linux Video Codec Fix
@@ -72,9 +78,12 @@ bash fix-opera-ffmpeg-mp4.sh --auto-on
 ```
 
 * It runs when `apt` updates Opera, and does nothing when other packages change.
+* It may also run once the first time you use `apt` after turning it on, to record your current Opera version.
 * It works even if Opera is open during the update. Restart Opera afterwards.
 * If no matching FFmpeg build is available yet, it tries again when you use `apt` on a later day.
 * A problem with the fix never makes `apt` fail.
+
+To see whether it is on, run the script with `--check` and read the last line.
 
 To turn it off, run:
 
@@ -120,7 +129,10 @@ It reports `UP TO DATE` or `NEEDS FIX` for each Opera it finds.
 * Opera Stable, Beta, Developer or GX, installed from a `.deb` or `.rpm` package
 * `wget`, `unzip` and `sudo`
 
-The Snap and Flatpak versions of Opera are read-only, so this script can't fix them.
+**What it doesn't fix**
+
+* The Snap and Flatpak versions of Opera, because they are read-only.
+* Protected (DRM) video on sites such as Netflix. That needs Widevine, which this script doesn't install. [fix-opera-linux-ffmpeg-widevine](https://github.com/Ld-Hagen/fix-opera-linux-ffmpeg-widevine) is a separate project that does.
 
 ## 💡 How it works
 
