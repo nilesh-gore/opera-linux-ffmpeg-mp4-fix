@@ -1,6 +1,6 @@
 # Opera Linux FFmpeg MP4 Fix
 
-A simple workaround for **Opera Stable on Linux** when H.264/MP4 videos fail to play with errors such as:
+A simple workaround for **Opera on Linux** (Stable, Beta, Developer and GX) when H.264/MP4 videos fail to play with errors such as:
 
 ```text
 FFmpegDemuxer: no supported streams
@@ -13,7 +13,7 @@ This fix installs a compatible `libffmpeg.so` into Opera's `lib_extra` directory
 
 This fix is **version-dependent**: the FFmpeg build must match the Chromium version inside Opera.
 
-The script detects that version and downloads the matching build. When an Opera update moves to a new Chromium version, the installed library can stop working. **If MP4 videos stop playing after an Opera update, run the script again.**
+The script finds every Opera edition you have installed, detects its Chromium version and installs the matching build. When an Opera update moves to a new Chromium version, the installed library can stop working. **If MP4 videos stop playing after an Opera update, run the script again.**
 
 See [Compatibility](#compatibility) for tested versions.
 
@@ -49,21 +49,17 @@ DEMUXER_ERROR_NO_SUPPORTED_STREAMS
 
 ## Fix
 
-The script:
+For each Opera it finds, the script:
 
-1. Checks for Opera Stable.
-2. Checks that the system is `x86_64`.
-3. Detects the Chromium version bundled with Opera.
-4. Makes sure Opera is completely closed.
-5. Finds the newest NW.js FFmpeg build for that Chromium major version.
-6. Downloads it and extracts `libffmpeg.so`.
-7. Creates Opera's `lib_extra` directory.
-8. Installs `libffmpeg.so`, replacing any version installed earlier.
-9. Checks the installed library and its dependencies.
+1. Detects the Chromium version bundled with that Opera.
+2. Finds the newest NW.js FFmpeg build for that Chromium major version.
+3. Skips that Opera if the same build is already installed.
+4. Makes sure that Opera is closed.
+5. Installs `libffmpeg.so` in its `lib_extra` folder and checks the result.
 
-If no matching build is available, the script stops without changing anything.
+If no matching build is available, that Opera is left unchanged.
 
-The library is installed at:
+For Opera Stable, the library is installed at:
 
 ```text
 /usr/lib/x86_64-linux-gnu/opera-stable/lib_extra/libffmpeg.so
@@ -74,15 +70,17 @@ The script does **not** replace Opera's main executable or modify Opera's origin
 ## Requirements
 
 * Linux x86_64
-* Opera Stable
+* Opera Stable, Beta, Developer or GX, installed from a `.deb` or `.rpm` package
 * `wget`
 * `unzip`
 * `sudo`
 
-The script expects the standard Opera installation path:
+The Snap and Flatpak versions of Opera are read-only, so this script can't fix them.
 
-```text
-/usr/lib/x86_64-linux-gnu/opera-stable/
+The script looks for Opera in `/usr/lib/x86_64-linux-gnu`, `/usr/lib64`, `/usr/lib` and `/opt`. If yours is somewhere else, set `OPERA_DIR`:
+
+```bash
+OPERA_DIR=/path/to/opera ./fix-opera-ffmpeg-mp4.sh
 ```
 
 ## Installation
@@ -108,6 +106,14 @@ Run it:
 
 Enter your `sudo` password when requested.
 
+### Check without changing anything
+
+```bash
+./fix-opera-ffmpeg-mp4.sh --check
+```
+
+This shows whether each Opera is up to date or needs the fix.
+
 ### Choose the FFmpeg version yourself
 
 To skip the automatic lookup, set `FFMPEG_VERSION` to a release from [nwjs-ffmpeg-prebuilt](https://github.com/nwjs-ffmpeg-prebuilt/nwjs-ffmpeg-prebuilt/releases):
@@ -115,6 +121,8 @@ To skip the automatic lookup, set `FFMPEG_VERSION` to a release from [nwjs-ffmpe
 ```bash
 FFMPEG_VERSION=0.117.0 ./fix-opera-ffmpeg-mp4.sh
 ```
+
+This applies to every Opera the script finds. Add `OPERA_DIR` to change only one.
 
 ## After Installation
 
@@ -133,6 +141,8 @@ file:///path/to/video.mp4
 ```
 
 ## Verify
+
+The commands below are for Opera Stable. For other editions, replace `opera-stable` with `opera-beta`, `opera-developer` or `opera-gx-stable`.
 
 Check that `libffmpeg.so` exists:
 
@@ -158,9 +168,11 @@ The installed `libffmpeg.so` is probably too old for the new Opera version. Clos
 ./fix-opera-ffmpeg-mp4.sh
 ```
 
-### No FFmpeg build was found
+### No FFmpeg build is available
 
-A build for your Chromium version may not be published yet. Check the [releases page](https://github.com/nwjs-ffmpeg-prebuilt/nwjs-ffmpeg-prebuilt/releases) and try again later.
+A build for your Chromium version may not be published yet. This is most likely with Opera Developer, which uses very new Chromium versions.
+
+The script prints a command that tries the build for the previous Chromium version. It may work, but isn't guaranteed to. Otherwise, check the [releases page](https://github.com/nwjs-ffmpeg-prebuilt/nwjs-ffmpeg-prebuilt/releases) and try again later.
 
 ### Opera is running
 
@@ -234,12 +246,20 @@ Restart Opera afterward.
 
 Tested on Ubuntu Linux x86_64:
 
-| Opera         | Chromium       | NW.js FFmpeg |
-| ------------- | -------------- | ------------ |
-| 138.0.6044.24 | 154.0.8037.99  | 0.117.0      |
-| 134.0.5954.56 | 150.0.7871.224 | 0.113.0      |
+| Edition   | Opera         | Chromium       | NW.js FFmpeg |
+| --------- | ------------- | -------------- | ------------ |
+| Stable    | 142.0.6098.63 | 159.0.8154.108 | 0.122.0      |
+| Stable    | 138.0.6044.24 | 154.0.8037.99  | 0.117.0      |
+| Stable    | 134.0.5954.56 | 150.0.7871.224 | 0.113.0      |
+| GX        | 142.0.6098.68 | 159.0.8154.108 | 0.122.0      |
+| Beta      | 126.0.5750.30 | 142.0.7444.265 | 0.105.0      |
+| Developer | 143.0.6113.0  | 160.0.8186.1   | 0.122.0 (\*) |
 
-FFmpeg `0.113.0` does **not** work with Opera 138.
+(\*) No Chromium 160 build was available, so this is the build for Chromium 159, chosen with `FFMPEG_VERSION`.
+
+An old build may not work with a newer Opera. For example, FFmpeg `0.113.0` does **not** work with Opera 138.
+
+The `.rpm` locations have not been tested.
 
 ## Disclaimer
 

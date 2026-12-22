@@ -2,18 +2,40 @@
 set -euo pipefail
 
 # Opera Linux H.264 / HTML5 Video Fix
-# For Opera Stable + Linux x86_64
-# Picks the FFmpeg build that matches Opera's Chromium version
 #
-# To force a specific build:
-#   FFMPEG_VERSION=0.117.0 ./fix-opera-ffmpeg-mp4.sh
+# Finds every Opera edition installed from a .deb or .rpm package (Stable,
+# Beta, Developer, GX) and installs the FFmpeg build that matches the
+# Chromium version of each one.
 
-OPERA_DIR="/usr/lib/x86_64-linux-gnu/opera-stable"
-EXTRA_DIR="$OPERA_DIR/lib_extra"
-
-FFMPEG_VERSION="${FFMPEG_VERSION:-}"
 NWJS_VERSIONS_URL="https://nwjs.io/versions.json"
 RELEASES_URL="https://github.com/nwjs-ffmpeg-prebuilt/nwjs-ffmpeg-prebuilt/releases/download"
+
+FFMPEG_VERSION="${FFMPEG_VERSION:-}"
+OPERA_DIR="${OPERA_DIR:-}"
+CHECK_ONLY=false
+
+usage() {
+    cat <<'EOF'
+Usage: fix-opera-ffmpeg-mp4.sh [--check] [--help]
+
+  --check   Show whether each Opera needs the fix, without changing anything
+  --help    Show this help
+
+Optional environment variables:
+  OPERA_DIR        Only use the Opera installed in this folder
+  FFMPEG_VERSION   Use this FFmpeg build instead of finding the matching one
+
+Exit status: 0 if every Opera found is up to date or was fixed, otherwise 1.
+EOF
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        --check) CHECK_ONLY=true ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "ERROR: Unknown option: $arg" >&2; usage >&2; exit 1 ;;
+    esac
+done
 
 TMP_DIR="$(mktemp -d)"
 
@@ -22,157 +44,188 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Print the main Opera program in a folder. Its name depends on the edition.
+opera_binary() {
+    local name
+    for name in opera "$(basename "$1")"; do
+        if [[ -f "$1/$name" && -x "$1/$name" ]]; then
+            echo "$1/$name"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Print the folder of each installed Opera, without duplicates
+find_operas() {
+    local dir
+    if [[ -n "$OPERA_DIR" ]]; then
+        readlink -m "$OPERA_DIR"
+        return
+    fi
+    for dir in /usr/lib/x86_64-linux-gnu/opera* /usr/lib64/opera* \
+               /usr/lib/opera* /opt/opera* /opt/*/opera*; do
+        if [[ -f "$dir/libffmpeg.so" ]] && opera_binary "$dir" >/dev/null; then
+            readlink -f "$dir"
+        fi
+    done | sort -u
+}
+
+# Print the Chromium version inside an Opera program, e.g. 154.0.8037.99
+detect_chromium() {
+    LC_ALL=C grep -aoEm1 'Chrome/[0-9]+(\.[0-9]+){3}' "$1" \
+        | sed -n '1s|^Chrome/||p'
+}
+
 download_url() {
     echo "${RELEASES_URL}/$1/$1-linux-x64.zip"
 }
 
-# Print the Chromium version bundled with Opera, e.g. 154.0.8037.99
-detect_chromium() {
-    LC_ALL=C grep -aoEm1 'Chrome/[0-9]+(\.[0-9]+){3}' "$OPERA_DIR/opera" \
-        | sed -n '1s|^Chrome/||p'
-}
+# Print the newest FFmpeg build for a Chromium major version, or nothing
+find_build() {
+    local version
+    if [[ ! -s "$TMP_DIR/versions.json" ]]; then
+        wget -q --timeout=30 --tries=3 "$NWJS_VERSIONS_URL" \
+            -O "$TMP_DIR/versions.json" || return 1
+    fi
 
-# Print the NW.js versions built on a Chromium major version, newest first
-nwjs_versions_for() {
-    awk -F'"' -v major="$1" '
+    # Not every NW.js version has a prebuilt FFmpeg, so use the newest that does
+    for version in $(awk -F'"' -v major="$1" '
         $2 == "version"  { version = $4; sub(/^v/, "", version) }
         $2 == "chromium" { split($4, c, "."); if (c[1] == major) print version }
-    ' "$TMP_DIR/versions.json"
+    ' "$TMP_DIR/versions.json"); do
+        if wget -q --spider --timeout=30 --tries=3 "$(download_url "$version")"; then
+            echo "$version"
+            return 0
+        fi
+    done
+}
+
+# Download a build once and leave it at $TMP_DIR/<version>/libffmpeg.so
+fetch_build() {
+    local dir="$TMP_DIR/$1"
+    [[ -f "$dir/libffmpeg.so" ]] && return 0
+    mkdir -p "$dir"
+    wget -q --timeout=30 --tries=3 "$(download_url "$1")" -O "$dir/ffmpeg.zip" \
+        && unzip -q -o "$dir/ffmpeg.zip" libffmpeg.so -d "$dir"
+}
+
+# Use sudo only when the folder needs it
+run_with_access_to() {
+    local dir="$1"
+    shift
+    if [[ -w "$dir" ]]; then "$@"; else sudo "$@"; fi
+}
+
+fix_opera() {
+    local dir="$1" binary chromium version library missing nearby
+    local target="$dir/lib_extra/libffmpeg.so"
+
+    echo
+    echo "== $dir"
+
+    if ! binary="$(opera_binary "$dir")"; then
+        echo "ERROR: No Opera program was found in this folder."
+        return 1
+    fi
+
+    chromium="$(detect_chromium "$binary" || true)"
+    echo "Chromium: ${chromium:-unknown}"
+
+    version="$FFMPEG_VERSION"
+    if [[ -z "$version" ]]; then
+        if [[ -z "$chromium" ]]; then
+            echo "ERROR: Could not detect the Chromium version."
+            echo "Set FFMPEG_VERSION to choose a build yourself."
+            return 1
+        fi
+        if ! version="$(find_build "${chromium%%.*}")"; then
+            echo "ERROR: Could not download $NWJS_VERSIONS_URL"
+            return 1
+        fi
+        if [[ -z "$version" ]]; then
+            echo "ERROR: No FFmpeg build is available for Chromium ${chromium%%.*}."
+            echo "It may not be published yet. This Opera was not changed."
+            nearby="$(find_build "$((${chromium%%.*} - 1))" || true)"
+            if [[ -n "$nearby" ]]; then
+                echo "The build for the previous Chromium version may work. To try it:"
+                echo "  OPERA_DIR=\"$dir\" FFMPEG_VERSION=$nearby bash \"$0\""
+            fi
+            return 1
+        fi
+    fi
+    echo "FFmpeg:   $version"
+
+    if ! fetch_build "$version"; then
+        echo "ERROR: Could not download FFmpeg $version."
+        return 1
+    fi
+    library="$TMP_DIR/$version/libffmpeg.so"
+
+    if cmp -s "$library" "$target"; then
+        echo "OK: This FFmpeg is already installed."
+        return 0
+    fi
+
+    if $CHECK_ONLY; then
+        echo "NEEDS FIX: Run this script without --check."
+        return 1
+    fi
+
+    missing="$(ldd "$library" 2>/dev/null | grep 'not found' || true)"
+    if [[ -n "$missing" ]]; then
+        echo "ERROR: This FFmpeg needs libraries that are not installed:"
+        echo "$missing"
+        return 1
+    fi
+
+    if pgrep -f "^$binary( |\$)" >/dev/null 2>&1; then
+        echo "ERROR: This Opera is running. Close it completely and try again."
+        return 1
+    fi
+
+    if ! run_with_access_to "$dir" install -D -m 755 "$library" "$target" \
+        || ! cmp -s "$library" "$target"; then
+        echo "ERROR: Installation failed."
+        return 1
+    fi
+    echo "FIXED: Installed $target"
 }
 
 echo "=========================================="
 echo " Opera Linux Video Codec Fix"
 echo "=========================================="
-echo
 
-# Check Opera
-if [[ ! -x "$OPERA_DIR/opera" ]]; then
-    echo "ERROR: Opera Stable was not found at:"
-    echo "$OPERA_DIR"
-    exit 1
-fi
-
-echo "Opera version:"
-"$OPERA_DIR/opera" --version || true
-echo
-
-# Check architecture
 if [[ "$(uname -m)" != "x86_64" ]]; then
     echo "ERROR: This script requires x86_64 Linux."
     exit 1
 fi
 
-CHROMIUM_VERSION="$(detect_chromium || true)"
-CHROMIUM_MAJOR="${CHROMIUM_VERSION%%.*}"
-echo "Chromium version: ${CHROMIUM_VERSION:-unknown}"
-echo
-
-if [[ -z "$CHROMIUM_VERSION" && -z "$FFMPEG_VERSION" ]]; then
-    echo "ERROR: Could not detect Opera's Chromium version."
-    echo "Set FFMPEG_VERSION to choose a build yourself."
-    exit 1
-fi
-
-# Make sure Opera is closed
-if pgrep -x opera >/dev/null 2>&1; then
-    echo "ERROR: Opera is currently running."
-    echo
-    echo "Please close Opera completely and run this script again."
-    exit 1
-fi
-
-cd "$TMP_DIR"
-
-if [[ -n "$FFMPEG_VERSION" ]]; then
-    echo "Using FFmpeg ${FFMPEG_VERSION} (set by FFMPEG_VERSION)."
-else
-    echo "Finding an FFmpeg build for Chromium ${CHROMIUM_MAJOR}..."
-
-    if ! wget -q --timeout=30 "$NWJS_VERSIONS_URL" -O versions.json; then
-        echo "ERROR: Could not download the NW.js version list:"
-        echo "$NWJS_VERSIONS_URL"
+for tool in wget unzip; do
+    if ! command -v "$tool" >/dev/null; then
+        echo "ERROR: Please install '$tool' and run this script again."
         exit 1
     fi
+done
 
-    # Not every NW.js version has a prebuilt FFmpeg, so use the newest that does
-    for version in $(nwjs_versions_for "$CHROMIUM_MAJOR"); do
-        if wget -q --spider --timeout=30 "$(download_url "$version")"; then
-            FFMPEG_VERSION="$version"
-            break
-        fi
-    done
+mapfile -t OPERAS < <(find_operas)
 
-    if [[ -z "$FFMPEG_VERSION" ]]; then
-        echo "ERROR: No FFmpeg build was found for Chromium ${CHROMIUM_MAJOR}."
-        echo "It may not be published yet. Nothing was changed."
-        exit 1
-    fi
-
-    echo "Found FFmpeg ${FFMPEG_VERSION}."
-fi
-
-ZIP_NAME="${FFMPEG_VERSION}-linux-x64.zip"
-DOWNLOAD_URL="$(download_url "$FFMPEG_VERSION")"
-
-echo
-echo "[1/5] Downloading FFmpeg ${FFMPEG_VERSION}..."
-
-wget -q --show-progress \
-    "$DOWNLOAD_URL" \
-    -O "$ZIP_NAME"
-
-echo
-echo "[2/5] Extracting libffmpeg.so..."
-
-unzip -q "$ZIP_NAME"
-
-if [[ ! -f libffmpeg.so ]]; then
-    echo "ERROR: libffmpeg.so was not found."
+if [[ ${#OPERAS[@]} -eq 0 ]]; then
+    echo "ERROR: No Opera installed from a .deb or .rpm package was found."
+    echo "Snap and Flatpak versions are read-only and can't be fixed this way."
+    echo "If Opera is somewhere else, set OPERA_DIR to its folder."
     exit 1
 fi
 
-echo
-echo "[3/5] Installing libffmpeg.so..."
-
-sudo mkdir -p "$EXTRA_DIR"
-
-sudo cp -f \
-    libffmpeg.so \
-    "$EXTRA_DIR/libffmpeg.so"
-
-sudo chmod 755 "$EXTRA_DIR/libffmpeg.so"
+FAILED=0
+for dir in "${OPERAS[@]}"; do
+    fix_opera "$dir" || FAILED=$((FAILED + 1))
+done
 
 echo
-echo "[4/5] Verifying installation..."
-
-if ! cmp -s libffmpeg.so "$EXTRA_DIR/libffmpeg.so"; then
-    echo "ERROR: Installation failed."
+if [[ $FAILED -gt 0 ]]; then
+    echo "$FAILED of ${#OPERAS[@]} Opera installation(s) still need attention. See above."
     exit 1
 fi
 
-ls -lh "$EXTRA_DIR/libffmpeg.so"
-
-echo
-echo "[5/5] Checking dependencies..."
-
-MISSING="$(ldd "$EXTRA_DIR/libffmpeg.so" 2>/dev/null | grep 'not found' || true)"
-
-if [[ -n "$MISSING" ]]; then
-    echo
-    echo "WARNING: Missing dependencies:"
-    echo "$MISSING"
-else
-    echo "All dependencies are available."
-fi
-
-echo
-echo "=========================================="
-echo " SUCCESS"
-echo "=========================================="
-echo
-echo "FFmpeg codec installed at:"
-echo "$EXTRA_DIR/libffmpeg.so"
-echo
-echo "Restart Opera and test H.264/MP4 video."
-echo "Run this script again if video stops working after an Opera update."
-echo
+echo "Done. Run this script again if video stops working after an Opera update."
