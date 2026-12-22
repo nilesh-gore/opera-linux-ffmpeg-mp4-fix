@@ -1,11 +1,26 @@
 # Opera Linux FFmpeg MP4 Fix
 
-A simple workaround for **Opera on Linux** (Stable, Beta, Developer and GX) when H.264/MP4 videos fail to play with errors such as:
+Fix **H.264/MP4 videos not playing in Opera on Linux**. Works with Opera Stable, Beta, Developer and GX.
+
+## Do you have this issue?
+
+This fix is for you if Opera on Linux has any of these problems:
+
+* MP4 videos don't play, but the same videos work in another browser
+* A page says the video format or codec is not supported
+* H.264 video or AAC audio is reported as unsupported
+* Videos stopped playing after an Opera update
+
+You may also see errors such as:
 
 ```text
 FFmpegDemuxer: no supported streams
 DEMUXER_ERROR_NO_SUPPORTED_STREAMS
+DECODER_ERROR_NOT_SUPPORTED
+MEDIA_ERR_SRC_NOT_SUPPORTED
 ```
+
+To check, [download the script](#installation) and run it with `--check`. It changes nothing.
 
 This fix installs a compatible `libffmpeg.so` into Opera's `lib_extra` directory.
 
