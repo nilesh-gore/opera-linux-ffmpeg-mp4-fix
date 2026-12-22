@@ -11,25 +11,11 @@ This fix installs a compatible `libffmpeg.so` into Opera's `lib_extra` directory
 
 ## ⚠️ Important
 
-This fix is **version-dependent**.
+This fix is **version-dependent**: the FFmpeg build must match the Chromium version inside Opera.
 
-The included script currently uses:
+The script detects that version and downloads the matching build. When an Opera update moves to a new Chromium version, the installed library can stop working. **If MP4 videos stop playing after an Opera update, run the script again.**
 
-```text
-NW.js FFmpeg: 0.113.0
-Chromium: 150
-Architecture: Linux x86_64
-```
-
-It was tested with:
-
-```text
-Opera: 134.0.5954.56
-Chromium: 150.0.7871.224
-Ubuntu Linux x86_64
-```
-
-A different or newer Opera version may require a different FFmpeg build.
+See [Compatibility](#compatibility) for tested versions.
 
 ## Problem
 
@@ -67,12 +53,15 @@ The script:
 
 1. Checks for Opera Stable.
 2. Checks that the system is `x86_64`.
-3. Makes sure Opera is completely closed.
-4. Downloads the compatible NW.js FFmpeg package.
-5. Extracts `libffmpeg.so`.
-6. Creates Opera's `lib_extra` directory.
-7. Installs `libffmpeg.so`.
-8. Checks the installed library and its dependencies.
+3. Detects the Chromium version bundled with Opera.
+4. Makes sure Opera is completely closed.
+5. Finds the newest NW.js FFmpeg build for that Chromium major version.
+6. Downloads it and extracts `libffmpeg.so`.
+7. Creates Opera's `lib_extra` directory.
+8. Installs `libffmpeg.so`, replacing any version installed earlier.
+9. Checks the installed library and its dependencies.
+
+If no matching build is available, the script stops without changing anything.
 
 The library is installed at:
 
@@ -119,6 +108,14 @@ Run it:
 
 Enter your `sudo` password when requested.
 
+### Choose the FFmpeg version yourself
+
+To skip the automatic lookup, set `FFMPEG_VERSION` to a release from [nwjs-ffmpeg-prebuilt](https://github.com/nwjs-ffmpeg-prebuilt/nwjs-ffmpeg-prebuilt/releases):
+
+```bash
+FFMPEG_VERSION=0.117.0 ./fix-opera-ffmpeg-mp4.sh
+```
+
 ## After Installation
 
 Restart Opera:
@@ -153,6 +150,18 @@ If nothing is printed, no missing shared-library dependencies were detected.
 
 ## Troubleshooting
 
+### Videos stopped playing after an Opera update
+
+The installed `libffmpeg.so` is probably too old for the new Opera version. Close Opera and run the script again:
+
+```bash
+./fix-opera-ffmpeg-mp4.sh
+```
+
+### No FFmpeg build was found
+
+A build for your Chromium version may not be published yet. Check the [releases page](https://github.com/nwjs-ffmpeg-prebuilt/nwjs-ffmpeg-prebuilt/releases) and try again later.
+
 ### Opera is running
 
 The script intentionally stops if Opera is running.
@@ -181,7 +190,7 @@ strings /usr/lib/x86_64-linux-gnu/opera-stable/opera \
   | sort -u
 ```
 
-The FFmpeg build must be compatible with the Chromium version used by Opera.
+To see which NW.js version uses the same Chromium major version, check the [NW.js version list](https://nwjs.io/versions.json). The FFmpeg builds use the same version numbers as NW.js.
 
 ### `head~: command not found`
 
@@ -223,15 +232,14 @@ Restart Opera afterward.
 
 ## Compatibility
 
-| Component    | Tested version |
-| ------------ | -------------- |
-| Opera        | 134.0.5954.56  |
-| Chromium     | 150.0.7871.224 |
-| NW.js FFmpeg | 0.113.0        |
-| Architecture | x86_64         |
-| OS           | Ubuntu Linux   |
+Tested on Ubuntu Linux x86_64:
 
-**Do not blindly use the bundled FFmpeg version with every Opera release.** Browser updates can change the Chromium version and require a different compatible `libffmpeg.so`.
+| Opera         | Chromium       | NW.js FFmpeg |
+| ------------- | -------------- | ------------ |
+| 138.0.6044.24 | 154.0.8037.99  | 0.117.0      |
+| 134.0.5954.56 | 150.0.7871.224 | 0.113.0      |
+
+FFmpeg `0.113.0` does **not** work with Opera 138.
 
 ## Disclaimer
 
