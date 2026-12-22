@@ -13,13 +13,22 @@ RELEASES_URL="https://github.com/nwjs-ffmpeg-prebuilt/nwjs-ffmpeg-prebuilt/relea
 FFMPEG_VERSION="${FFMPEG_VERSION:-}"
 OPERA_DIR="${OPERA_DIR:-}"
 CHECK_ONLY=false
+AUTO=false
+ACTION=fix
+
+# Used by the automatic fix after Opera updates
+AUTO_SCRIPT="/usr/local/lib/opera-ffmpeg-fix/fix-opera-ffmpeg-mp4.sh"
+AUTO_STATE="/var/lib/opera-ffmpeg-fix/state"
+APT_HOOK="/etc/apt/apt.conf.d/99opera-ffmpeg-fix"
 
 usage() {
     cat <<'EOF'
-Usage: fix-opera-ffmpeg-mp4.sh [--check] [--help]
+Usage: fix-opera-ffmpeg-mp4.sh [--check | --auto-on | --auto-off | --help]
 
-  --check   Show whether each Opera needs the fix, without changing anything
-  --help    Show this help
+  --check      Show whether each Opera needs the fix, without changing anything
+  --auto-on    Fix Opera automatically after apt updates it (Debian/Ubuntu)
+  --auto-off   Turn the automatic fix off
+  --help       Show this help
 
 Optional environment variables:
   OPERA_DIR        Only use the Opera installed in this folder
@@ -32,6 +41,9 @@ EOF
 for arg in "$@"; do
     case "$arg" in
         --check) CHECK_ONLY=true ;;
+        --auto-on) ACTION=auto_on ;;
+        --auto-off) ACTION=auto_off ;;
+        --auto) AUTO=true ;;  # Used by the apt hook
         -h|--help) usage; exit 0 ;;
         *) echo "ERROR: Unknown option: $arg" >&2; usage >&2; exit 1 ;;
     esac
@@ -214,6 +226,53 @@ run_with_access_to() {
     if [[ -w "$dir" ]]; then "$@"; else sudo "$@"; fi
 }
 
+as_root() {
+    if [[ $EUID -eq 0 ]]; then "$@"; else sudo "$@"; fi
+}
+
+# Run this script's --auto mode whenever apt has changed packages. It exits
+# at once if Opera has not changed, and can never make apt fail.
+auto_on() {
+    local source="${BASH_SOURCE[0]}"
+
+    if [[ ! -d "$(dirname "$APT_HOOK")" ]]; then
+        error "The automatic fix needs apt (Debian, Ubuntu and similar systems)."
+        return 1
+    fi
+
+    cat >"$TMP_DIR/hook" <<EOF
+// Installs the matching FFmpeg after Opera updates.
+// Turn off with: fix-opera-ffmpeg-mp4.sh --auto-off
+DPkg::Post-Invoke { "if [ -x $AUTO_SCRIPT ]; then timeout --foreground 300 $AUTO_SCRIPT --auto || true; fi"; };
+EOF
+
+    # Root must run its own copy, which other users can't edit
+    if ! as_root install -D -o root -g root -m 755 "$source" "$AUTO_SCRIPT" \
+        || ! as_root install -o root -g root -m 644 "$TMP_DIR/hook" "$APT_HOOK"; then
+        error "Could not turn on the automatic fix."
+        return 1
+    fi
+    ok "${GREEN}AUTO-FIX ON:${RESET} Opera will be fixed after each apt update of Opera"
+    note "Turn it off with --auto-off."
+}
+
+auto_off() {
+    if ! as_root rm -f "$APT_HOOK" "$AUTO_SCRIPT" "$AUTO_STATE"; then
+        error "Could not turn off the automatic fix."
+        return 1
+    fi
+    as_root rmdir "$(dirname "$AUTO_SCRIPT")" "$(dirname "$AUTO_STATE")" 2>/dev/null || true
+    ok "AUTO-FIX OFF: The FFmpeg already installed in Opera was kept"
+}
+
+# Print what identifies the installed Operas and their FFmpeg, to notice changes
+fingerprint() {
+    local dir
+    for dir in "${OPERAS[@]}"; do
+        stat -c '%n %s %Y' "$(opera_binary "$dir")" "$dir/lib_extra/libffmpeg.so" 2>/dev/null || true
+    done | cksum
+}
+
 fix_opera() {
     local dir="$1" binary chromium version library missing nearby
     local target="$dir/lib_extra/libffmpeg.so"
@@ -275,7 +334,9 @@ fix_opera() {
         return 1
     fi
 
-    if pgrep -f "^$binary( |\$)" >/dev/null 2>&1; then
+    # After an update Opera is often still open. Replacing the file is safe then,
+    # because "install" creates a new one and the running Opera keeps the old one.
+    if ! $AUTO && pgrep -f "^$binary( |\$)" >/dev/null 2>&1; then
         error "This Opera is running. Close it completely and try again."
         return 1
     fi
@@ -296,6 +357,24 @@ fix_opera() {
     note "$target"
 }
 
+if [[ $ACTION != fix ]]; then
+    echo
+    "$ACTION"
+    exit
+fi
+
+mapfile -t OPERAS < <(find_operas)
+
+if $AUTO; then
+    # Stay silent unless Opera changed. After a failure, try again the next day.
+    [[ ${#OPERAS[@]} -gt 0 ]] || exit 0
+    saved="$(cat "$AUTO_STATE" 2>/dev/null || true)"
+    current="$(fingerprint)"
+    if [[ "$saved" == "$current" || "$saved" == "$current failed $(date +%F)" ]]; then
+        exit 0
+    fi
+fi
+
 echo
 echo "${BOLD}Opera Linux Video Codec Fix${RESET}"
 
@@ -311,8 +390,6 @@ for tool in wget unzip; do
     fi
 done
 
-mapfile -t OPERAS < <(find_operas)
-
 if [[ ${#OPERAS[@]} -eq 0 ]]; then
     error "No Opera installed from a .deb or .rpm package was found."
     echo "Snap and Flatpak versions are read-only and can't be fixed this way."
@@ -325,10 +402,29 @@ for dir in "${OPERAS[@]}"; do
     fix_opera "$dir" || FAILED=$((FAILED + 1))
 done
 
+if $AUTO; then
+    current="$(fingerprint)"
+    [[ $FAILED -eq 0 ]] || current+=" failed $(date +%F)"
+    mkdir -p "$(dirname "$AUTO_STATE")"
+    echo "$current" >"$AUTO_STATE"
+fi
+
 echo
 if [[ $FAILED -gt 0 ]]; then
     echo "$FAILED of ${#OPERAS[@]} Opera installation(s) still need attention. See above."
     exit 1
 fi
 
-echo "Done. Run this script again if video stops working after an Opera update."
+if $AUTO; then
+    echo "Done. If Opera is open, restart it."
+elif [[ ! -f "$APT_HOOK" ]]; then
+    echo "Done. Run this script again if video stops working after an Opera update."
+    if [[ -d "$(dirname "$APT_HOOK")" ]]; then
+        echo "To do that automatically, run it once with --auto-on."
+    fi
+elif cmp -s "${BASH_SOURCE[0]}" "$AUTO_SCRIPT"; then
+    echo "Done. The automatic fix after Opera updates is on."
+else
+    echo "Done. The automatic fix is on, but uses a different version of this script."
+    echo "Run this script with --auto-on to update it."
+fi

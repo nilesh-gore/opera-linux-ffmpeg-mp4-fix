@@ -12,6 +12,7 @@ Works with Opera Stable, Beta, Developer and GX
 ![Opera: Stable, Beta, Developer, GX](https://img.shields.io/badge/Opera-Stable%20%7C%20Beta%20%7C%20Developer%20%7C%20GX-FF1B2D.svg)
 
 [Quick start](#-quick-start) •
+[Automatic fix](#-automatic-fix) •
 [Symptoms](#-do-you-have-this-issue) •
 [How it works](#-how-it-works) •
 [Options](#-options) •
@@ -60,7 +61,30 @@ Opera Linux Video Codec Fix
 ```
 
 > [!IMPORTANT]
-> An Opera update can break this fix. If MP4 videos stop playing after an update, close Opera and run the script again.
+> An Opera update can break this fix. Turn on the [automatic fix](#-automatic-fix), or run the script again whenever videos stop playing after an update.
+
+## 🔄 Automatic fix
+
+On Debian, Ubuntu and similar systems, the script can fix Opera by itself after every update. Turn it on once:
+
+```bash
+bash fix-opera-ffmpeg-mp4.sh --auto-on
+```
+
+* It runs when `apt` updates Opera, and does nothing when other packages change.
+* It works even if Opera is open during the update. Restart Opera afterwards.
+* If no matching FFmpeg build is available yet, it tries again when you use `apt` on a later day.
+* A problem with the fix never makes `apt` fail.
+
+To turn it off, run:
+
+```bash
+bash fix-opera-ffmpeg-mp4.sh --auto-off
+```
+
+This adds an `apt` hook that runs a copy of the script as root and downloads FFmpeg from the project listed under [Disclaimer](#-disclaimer). After you download a newer version of this script, run `--auto-on` again to update that copy.
+
+Updates installed directly with `dpkg -i` are not noticed until the next time `apt` installs or removes something.
 
 ## 🔍 Do you have this issue?
 
@@ -116,6 +140,8 @@ Opera's own files are not changed. If no matching build is available, nothing is
 | Option                   | What it does                                                  |
 | ------------------------ | ------------------------------------------------------------- |
 | `--check`                | Shows whether each Opera needs the fix, without changing it   |
+| `--auto-on`              | Fixes Opera automatically after `apt` updates it              |
+| `--auto-off`             | Turns the automatic fix off                                   |
 | `--help`                 | Shows the available options                                   |
 | `OPERA_DIR=/path`        | Only uses the Opera in this folder                            |
 | `FFMPEG_VERSION=0.117.0` | Uses this FFmpeg build instead of finding the matching one    |
@@ -170,6 +196,12 @@ The script prints a command that tries the build for the previous Chromium versi
 
 ## 🧹 Uninstall
 
+If you turned on the automatic fix, turn it off first:
+
+```bash
+bash fix-opera-ffmpeg-mp4.sh --auto-off
+```
+
 Close Opera, then remove the added library:
 
 ```bash
@@ -194,6 +226,8 @@ Tested on Ubuntu Linux x86_64:
 (\*) No Chromium 160 build was available, so this is the build for Chromium 159, chosen with `FFMPEG_VERSION`.
 
 An old build may not work with a newer Opera. For example, FFmpeg `0.113.0` does **not** work with Opera 138.
+
+The automatic fix was tested with `apt` on Ubuntu 24.04 and Debian 12.
 
 The `.rpm` locations have not been tested.
 
